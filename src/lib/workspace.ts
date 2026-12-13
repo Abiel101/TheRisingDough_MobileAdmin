@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabase";
 import { DEFAULT_CATALOG_PROMOTION, parsePriceOptions, type CatalogDiscount, type CatalogPriceOption, type CatalogPromotion } from "@/domain/catalog-pricing";
+import { isWebsiteEvent, type WebsiteEvent } from "@/domain/website-events";
 import {
   DEFAULT_OPTION_NAME,
   extractOptionName,
@@ -30,6 +31,7 @@ export type ProductRecord = {
   discount: CatalogDiscount;
   pricingOptions: CatalogPriceOption[];
   options: ProductOption[];
+  websiteEventKeys: WebsiteEvent[];
 };
 export type OrderLine = {
   id: string;
@@ -104,6 +106,7 @@ type ProductRow = {
   discount_value?: number | string | null;
   discount_ends_on?: string | null;
   pricing_options?: unknown;
+  website_event_keys?: unknown;
 };
 type ProductOptionRow = {
   id: string;
@@ -179,6 +182,9 @@ function mapProduct(row: ProductRow, options: ProductOption[] = []): ProductReco
       : null,
     pricingOptions: parsePriceOptions(row.pricing_options),
     options,
+    websiteEventKeys: Array.isArray(row.website_event_keys)
+      ? row.website_event_keys.filter(isWebsiteEvent)
+      : [],
   };
 }
 
@@ -324,7 +330,7 @@ export async function listProducts(): Promise<ProductRecord[]> {
   const optionRowsPromise = listOptionRows();
   const initial = await supabase
     .from("admin_products")
-    .select("id,name,unit_price,discount_type,discount_value,discount_ends_on,pricing_options")
+    .select("id,name,unit_price,discount_type,discount_value,discount_ends_on,pricing_options,website_event_keys")
     .order("name", { ascending: true })
     .limit(500);
   let rows = (initial.data ?? []) as ProductRow[];
@@ -332,7 +338,7 @@ export async function listProducts(): Promise<ProductRecord[]> {
   if (isMissingPaymentColumn(error)) {
     const fallback = await supabase
       .from("admin_products")
-      .select("id,name,unit_price,discount_type,discount_value,pricing_options")
+      .select("id,name,unit_price,discount_type,discount_value,pricing_options,website_event_keys")
       .order("name", { ascending: true })
       .limit(500);
     rows = (fallback.data ?? []) as ProductRow[];
@@ -348,13 +354,13 @@ export async function listProducts(): Promise<ProductRecord[]> {
 export async function getProduct(id: string): Promise<ProductRecord | null> {
   let { data, error } = await supabase
     .from("admin_products")
-    .select("id,name,unit_price,discount_type,discount_value,discount_ends_on,pricing_options")
+    .select("id,name,unit_price,discount_type,discount_value,discount_ends_on,pricing_options,website_event_keys")
     .eq("id", id)
     .maybeSingle();
   if (isMissingPaymentColumn(error)) {
     ({ data, error } = await supabase
       .from("admin_products")
-      .select("id,name,unit_price,discount_type,discount_value,pricing_options")
+      .select("id,name,unit_price,discount_type,discount_value,pricing_options,website_event_keys")
       .eq("id", id)
       .maybeSingle());
   }
@@ -364,6 +370,78 @@ export async function getProduct(id: string): Promise<ProductRecord | null> {
   await clearExpiredProductDiscounts([row]);
   const optionRows = await listOptionRows([id]);
   return mapProduct(row, groupOptions(optionRows).get(id));
+}
+
+export async function getActiveWebsiteEvent(ownerId: string): Promise<WebsiteEvent> {
+	const { data, error } = await supabase
+		.from("admin_event_settings")
+		.select("active_event")
+		.eq("owner_id", ownerId)
+		.maybeSingle();
+	throwIfError(error);
+	if (!data) {
+		await saveActiveWebsiteEvent(ownerId, "christmas");
+		return "christmas";
+	}
+	if (!isWebsiteEvent(data.active_event)) throw new Error("The selected website event is invalid.");
+	return data.active_event;
+}
+
+export async function saveActiveWebsiteEvent(ownerId: string, event: WebsiteEvent): Promise<void> {
+	const { error } = await supabase.from("admin_event_settings").upsert({
+		owner_id: ownerId,
+		active_event: event,
+		updated_at: new Date().toISOString(),
+	}, { onConflict: "owner_id" });
+	throwIfError(error);
+}
+
+export type WebsiteEventWindow = { startDate: string; endDate: string };
+
+export async function getWebsiteEventWindow(
+	ownerId: string,
+	event: WebsiteEvent,
+): Promise<WebsiteEventWindow | null> {
+	const { data, error } = await supabase
+		.from("admin_event_windows")
+		.select("starts_on,ends_on")
+		.eq("owner_id", ownerId)
+		.eq("event_key", event)
+		.maybeSingle();
+	throwIfError(error);
+	return data ? { startDate: data.starts_on, endDate: data.ends_on } : null;
+}
+
+export async function saveWebsiteEventWindow(
+	ownerId: string,
+	event: WebsiteEvent,
+	window: WebsiteEventWindow,
+): Promise<void> {
+	if (!window.startDate || !window.endDate || window.startDate > window.endDate) {
+		throw new Error("Choose a valid start and end date for the event.");
+	}
+	const { error } = await supabase.from("admin_event_windows").upsert({
+		owner_id: ownerId,
+		event_key: event,
+		starts_on: window.startDate,
+		ends_on: window.endDate,
+		updated_at: new Date().toISOString(),
+	}, { onConflict: "owner_id,event_key" });
+	throwIfError(error);
+}
+
+export async function updateProductWebsiteEvents(
+	id: string,
+	eventKeys: WebsiteEvent[],
+): Promise<void> {
+	const { data, error } = await supabase
+		.from("admin_products")
+		.update({ website_event_keys: [...new Set(eventKeys)] })
+		.eq("id", id)
+		.select("id")
+		.maybeSingle();
+	throwIfError(error);
+	if (!data) throw new Error("Catalog item was not found for this account.");
 }
 
 export async function updateProductPricing(

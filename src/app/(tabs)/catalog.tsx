@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { useAuth } from "@/auth/auth-context";
 import { AddFab, Avatar, SearchField } from "@/components/ui/design";
 import {
 	KeyboardAvoider,
@@ -17,10 +18,14 @@ import {
 } from "@/domain/catalog-pricing";
 import {
 	getCatalogPromotion,
+	getActiveWebsiteEvent,
+	getWebsiteEventWindow,
 	listProducts,
 	productPriceRange,
+	updateProductWebsiteEvents,
 	type ProductRecord,
 } from "@/lib/workspace";
+import { websiteEventLabel, type WebsiteEvent } from "@/domain/website-events";
 import { colors, spacing } from "@/theme/tokens";
 
 function formatCurrency(value: number) {
@@ -42,20 +47,33 @@ function formatPrice(product: ProductRecord, promotion: CatalogPromotion) {
 }
 
 export default function CatalogScreen() {
+	const { session } = useAuth();
+	const ownerId = session?.user.id;
 	const [products, setProducts] = useState<ProductRecord[]>([]);
 	const [promotion, setPromotion] = useState<CatalogPromotion | null>(null);
+	const [activeEvent, setActiveEvent] = useState<WebsiteEvent>("christmas");
+	const [eventWindow, setEventWindow] = useState<{ startDate: string; endDate: string } | null>(null);
+	const [savingProductId, setSavingProductId] = useState<string | null>(null);
 	const [search, setSearch] = useState("");
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
 
 	const load = useCallback(async () => {
+		if (!ownerId) {
+			setLoading(false);
+			return;
+		}
 		try {
-			const [nextProducts, nextPromotion] = await Promise.all([
+			const [nextProducts, nextPromotion, nextEvent] = await Promise.all([
 				listProducts(),
 				getCatalogPromotion(),
+				getActiveWebsiteEvent(ownerId),
 			]);
+			const nextWindow = await getWebsiteEventWindow(ownerId, nextEvent);
 			setProducts(nextProducts);
 			setPromotion(nextPromotion);
+			setActiveEvent(nextEvent);
+			setEventWindow(nextWindow);
 			setError("");
 		} catch (cause) {
 			setError(
@@ -64,7 +82,38 @@ export default function CatalogScreen() {
 		} finally {
 			setLoading(false);
 		}
-	}, []);
+	}, [ownerId]);
+
+	const toggleWebsiteEvent = useCallback(
+		async (product: ProductRecord) => {
+			if (savingProductId) return;
+			const included = product.websiteEventKeys.includes(activeEvent);
+			const nextEventKeys = included
+				? product.websiteEventKeys.filter((event) => event !== activeEvent)
+				: [...product.websiteEventKeys, activeEvent];
+			setSavingProductId(product.id);
+			setError("");
+			try {
+				await updateProductWebsiteEvents(product.id, nextEventKeys);
+				setProducts((current) =>
+					current.map((item) =>
+						item.id === product.id
+							? { ...item, websiteEventKeys: nextEventKeys }
+							: item,
+					),
+				);
+			} catch (cause) {
+				setError(
+					cause instanceof Error
+						? cause.message
+						: "Could not update website event availability.",
+				);
+			} finally {
+				setSavingProductId(null);
+			}
+		},
+		[activeEvent, savingProductId],
+	);
 
 	useFocusEffect(
 		useCallback(() => {
@@ -80,6 +129,7 @@ export default function CatalogScreen() {
 				),
 			)
 		: products;
+	const eventName = websiteEventLabel(activeEvent);
 
 	const header = (
 		<View style={styles.listHeader}>
@@ -104,6 +154,14 @@ export default function CatalogScreen() {
 				</View>
 				<Text style={styles.chevron}>›</Text>
 			</Pressable>
+			<View style={styles.eventBanner}>
+				<Text style={styles.eventTitle}>Website event: {eventName}</Text>
+				<Text style={styles.eventMessage}>
+					{eventWindow
+						? `Selected items are available from ${eventWindow.startDate} through ${eventWindow.endDate}.`
+						: "Set this event's dates in Settings before selected items can appear on the website."}
+				</Text>
+			</View>
 			<SearchField
 				accessibilityLabel="Search catalog items"
 				onChangeText={setSearch}
@@ -155,64 +213,101 @@ export default function CatalogScreen() {
 						);
 						const isDiscounted = current !== original;
 						return (
-							<Pressable
-								accessibilityLabel={`View ${item.name} catalog details, ${current}${isDiscounted ? ", discounted" : ""}${item.options.length ? `, options: ${item.options.map((option) => option.name).join(", ")}` : ""}`}
-								accessibilityRole="button"
-								onPress={() =>
-									router.push({
-										pathname: "/catalog/[id]",
-										params: { id: item.id },
-									})
-								}
-								style={({ pressed }) => [
-									styles.productCard,
-									pressed && styles.pressed,
-								]}
-							>
-								<Avatar index={index} name={item.name} />
-								<View style={styles.productCopy}>
-									<View style={styles.nameRow}>
-										<Text numberOfLines={2} style={styles.productName}>
-											{item.name}
-										</Text>
-										{isDiscounted ? (
-											<View
-												accessibilityLabel="Discounted"
-												style={styles.discountDot}
-											/>
+							<View style={styles.productCard}>
+								<Pressable
+									accessibilityLabel={`View ${item.name} catalog details, ${current}${isDiscounted ? ", discounted" : ""}${item.options.length ? `, options: ${item.options.map((option) => option.name).join(", ")}` : ""}`}
+									accessibilityRole="button"
+									onPress={() =>
+										router.push({
+											pathname: "/catalog/[id]",
+											params: { id: item.id },
+										})
+									}
+									style={({ pressed }) => [
+										styles.productDetails,
+										pressed && styles.pressed,
+									]}
+								>
+									<Avatar index={index} name={item.name} />
+									<View style={styles.productCopy}>
+										<View style={styles.nameRow}>
+											<Text numberOfLines={2} style={styles.productName}>
+												{item.name}
+											</Text>
+											{isDiscounted ? (
+												<View
+													accessibilityLabel="Discounted"
+													style={styles.discountDot}
+												/>
+											) : null}
+										</View>
+										<View style={styles.priceRow}>
+											<Text
+												style={[
+													styles.productPrice,
+													isDiscounted && styles.salePrice,
+												]}
+											>
+												{current}
+											</Text>
+											{item.discount ? (
+												<Text style={styles.productMeta}>
+													{item.discount.type === "percent"
+														? `${item.discount.value}% item discount`
+														: `$${item.discount.value.toFixed(2)} item discount`}
+												</Text>
+											) : null}
+										</View>
+										{item.options.length ? (
+											<Text numberOfLines={2} style={styles.optionSummary}>
+												{item.options.map((option) => option.name).join(" · ")}
+											</Text>
 										) : null}
-									</View>
-									<View style={styles.priceRow}>
-										<Text
-											style={[
-												styles.productPrice,
-												isDiscounted && styles.salePrice,
-											]}
-										>
-											{current}
-										</Text>
-										{item.discount ? (
+										{item.pricingOptions.length ? (
 											<Text style={styles.productMeta}>
-												{item.discount.type === "percent"
-													? `${item.discount.value}% item discount`
-													: `$${item.discount.value.toFixed(2)} item discount`}
+												{item.pricingOptions.length} pack{" "}
+												{item.pricingOptions.length === 1 ? "option" : "options"}
 											</Text>
 										) : null}
 									</View>
-									{item.options.length ? (
-										<Text numberOfLines={2} style={styles.optionSummary}>
-											{item.options.map((option) => option.name).join(" · ")}
-										</Text>
-									) : null}
-									{item.pricingOptions.length ? (
-										<Text style={styles.productMeta}>
-											{item.pricingOptions.length} pack{" "}
-											{item.pricingOptions.length === 1 ? "option" : "options"}
-										</Text>
-									) : null}
+									<Text style={styles.chevron}>›</Text>
+								</Pressable>
+								<View style={styles.eventToggle}>
+									<Text style={styles.eventToggleLabel}>{eventName}</Text>
+									<Pressable
+										accessibilityLabel={`${item.websiteEventKeys.includes(activeEvent) ? "Remove" : "Include"} ${item.name} ${item.websiteEventKeys.includes(activeEvent) ? "from" : "in"} the ${eventName} website event`}
+										accessibilityRole="switch"
+										accessibilityState={{
+											checked: item.websiteEventKeys.includes(activeEvent),
+											disabled: savingProductId !== null,
+										}}
+										disabled={savingProductId !== null}
+										onPress={() => void toggleWebsiteEvent(item)}
+										style={styles.switchButton}
+									>
+										<View
+											style={[
+												styles.switchTrack,
+												item.websiteEventKeys.includes(activeEvent) &&
+													styles.switchTrackOn,
+											]}
+										>
+											<View
+												style={[
+													styles.switchThumb,
+													item.websiteEventKeys.includes(activeEvent) &&
+														styles.switchThumbOn,
+												]}
+											/>
+										</View>
+									</Pressable>
+									<Text style={styles.eventToggleState}>
+										{item.websiteEventKeys.includes(activeEvent)
+											? "Included"
+											: "Off"}
+									</Text>
 								</View>
-								<Text style={styles.chevron}>›</Text>
-							</Pressable>
+							</View>
 						);
 					}}
 					showsVerticalScrollIndicator={false}
@@ -238,10 +333,17 @@ const styles = StyleSheet.create({
 	productCard: {
 		flexDirection: "row",
 		alignItems: "center",
-		gap: spacing.md,
+		gap: spacing.sm,
 		borderRadius: 18,
 		backgroundColor: colors.card,
 		padding: spacing.md,
+	},
+	productDetails: {
+		flex: 1,
+		minWidth: 0,
+		flexDirection: "row",
+		alignItems: "center",
+		gap: spacing.md,
 	},
 	pressed: { opacity: 0.76 },
 	productCopy: { flex: 1, minWidth: 0, gap: 3 },
@@ -286,4 +388,50 @@ const styles = StyleSheet.create({
 	promotionCopy: { color: colors.mutedText, fontSize: 12, lineHeight: 17 },
 	optionSummary: { color: colors.mutedText, fontSize: 12, lineHeight: 16 },
 	chevron: { color: colors.teal, fontSize: 25, lineHeight: 26 },
+	eventBanner: {
+		gap: spacing.xs,
+		borderRadius: 14,
+		backgroundColor: colors.card,
+		padding: spacing.md,
+	},
+	eventTitle: { color: colors.espresso, fontSize: 14, fontWeight: "700" },
+	eventMessage: { color: colors.mutedText, fontSize: 12, lineHeight: 17 },
+	eventToggle: {
+		alignItems: "center",
+		gap: 5,
+	},
+	eventToggleLabel: {
+		maxWidth: 76,
+		color: colors.mutedText,
+		fontSize: 10,
+		fontWeight: "600",
+		textAlign: "center",
+	},
+	switchButton: {
+		minWidth: 48,
+		minHeight: 44,
+		alignItems: "center",
+		justifyContent: "center",
+	},
+	switchTrack: {
+		width: 42,
+		height: 24,
+		justifyContent: "center",
+		borderRadius: 12,
+		backgroundColor: colors.border,
+		padding: 3,
+	},
+	switchTrackOn: { backgroundColor: colors.teal },
+	switchThumb: {
+		width: 18,
+		height: 18,
+		borderRadius: 9,
+		backgroundColor: colors.card,
+	},
+	switchThumbOn: { alignSelf: "flex-end" },
+	eventToggleState: {
+		color: colors.mutedText,
+		fontSize: 10,
+		fontWeight: "600",
+	},
 });

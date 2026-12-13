@@ -1,6 +1,3 @@
-<<<<<<< HEAD
-export { default } from "@/screens/customer-order-screen";
-=======
 import { useCallback, useEffect, useState } from "react";
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "@/components/ui/pressable";
@@ -434,4 +431,3 @@ const styles = StyleSheet.create({
   invoiceButton: { width: "100%", minHeight: 50, alignItems: "center", justifyContent: "center", borderRadius: 14, backgroundColor: colors.teal },
   invoiceButtonText: { color: colors.card, fontSize: 14, fontWeight: "800" },
 });
->>>>>>> ba1fffdabaecc3b6cce1e2d39ff313a0d1454b80

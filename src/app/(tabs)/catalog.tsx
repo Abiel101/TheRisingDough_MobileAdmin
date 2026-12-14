@@ -6,6 +6,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/auth-context";
 import { AddFab, Avatar, SearchField } from "@/components/ui/design";
+import { NativeIcon } from "@/components/ui/native-icon";
 import {
 	KeyboardAvoider,
 	keyboardScrollProps,
@@ -22,7 +23,6 @@ import {
 	getWebsiteEventWindow,
 	listProducts,
 	productPriceRange,
-	updateProductWebsiteEvents,
 	type ProductRecord,
 } from "@/lib/workspace";
 import { websiteEventLabel, type WebsiteEvent } from "@/domain/website-events";
@@ -53,7 +53,6 @@ export default function CatalogScreen() {
 	const [promotion, setPromotion] = useState<CatalogPromotion | null>(null);
 	const [activeEvent, setActiveEvent] = useState<WebsiteEvent>("christmas");
 	const [eventWindow, setEventWindow] = useState<{ startDate: string; endDate: string } | null>(null);
-	const [savingProductId, setSavingProductId] = useState<string | null>(null);
 	const [search, setSearch] = useState("");
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
@@ -84,37 +83,6 @@ export default function CatalogScreen() {
 		}
 	}, [ownerId]);
 
-	const toggleWebsiteEvent = useCallback(
-		async (product: ProductRecord) => {
-			if (savingProductId) return;
-			const included = product.websiteEventKeys.includes(activeEvent);
-			const nextEventKeys = included
-				? product.websiteEventKeys.filter((event) => event !== activeEvent)
-				: [...product.websiteEventKeys, activeEvent];
-			setSavingProductId(product.id);
-			setError("");
-			try {
-				await updateProductWebsiteEvents(product.id, nextEventKeys);
-				setProducts((current) =>
-					current.map((item) =>
-						item.id === product.id
-							? { ...item, websiteEventKeys: nextEventKeys }
-							: item,
-					),
-				);
-			} catch (cause) {
-				setError(
-					cause instanceof Error
-						? cause.message
-						: "Could not update website event availability.",
-				);
-			} finally {
-				setSavingProductId(null);
-			}
-		},
-		[activeEvent, savingProductId],
-	);
-
 	useFocusEffect(
 		useCallback(() => {
 			void Promise.resolve().then(load);
@@ -131,6 +99,15 @@ export default function CatalogScreen() {
 		: products;
 	const eventName = websiteEventLabel(activeEvent);
 
+	const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+	const [year, month, day] = eventWindow?.startDate.split("-") ?? ["", "", ""];
+	const formattedStartDate = year && month && day ? `${months[parseInt(month, 10) - 1]} ${day}, ${year}` : "";
+	const [yearEnd, monthEnd, dayEnd] = eventWindow?.endDate.split("-") ?? ["", "", ""];
+	const formattedEndDate = yearEnd && monthEnd && dayEnd ? `${months[parseInt(monthEnd, 10) - 1]} ${dayEnd}, ${yearEnd}` : "";
+
+
+
 	const header = (
 		<View style={styles.listHeader}>
 			<ScreenHeader
@@ -138,36 +115,47 @@ export default function CatalogScreen() {
 				subtitle="Browse products, packs, and discounts."
 			/>
 			<Pressable
+				accessibilityLabel={`Finalize the ${eventName} website menu`}
 				accessibilityRole="button"
-				onPress={() => router.push("/catalog/discounts")}
-				style={styles.promotionButton}
+				onPress={() => router.push("/catalog/event-menu")}
+				style={({ pressed }) => [styles.eventBanner, pressed && styles.pressed]}
 			>
 				<View style={styles.productCopy}>
-					<Text style={styles.promotionTitle}>
-						{promotion?.isActive ? promotion.name : "Catalog settings"}
-					</Text>
-					<Text style={styles.promotionCopy}>
-						{promotion?.isActive
-							? `${promotion.discountPercent}% promotion active · Tap to manage`
-							: "Item discounts and holiday promotions"}
+					<Text style={styles.eventTitle}>{eventName} Event</Text>
+					<Text style={styles.eventMessage}>
+						{eventWindow
+							? `${formattedStartDate} - ${formattedEndDate}`
+							: ""}
 					</Text>
 				</View>
 				<Text style={styles.chevron}>›</Text>
 			</Pressable>
-			<View style={styles.eventBanner}>
-				<Text style={styles.eventTitle}>Website event: {eventName}</Text>
-				<Text style={styles.eventMessage}>
-					{eventWindow
-						? `Selected items are available from ${eventWindow.startDate} through ${eventWindow.endDate}.`
-						: "Set this event's dates in Settings before selected items can appear on the website."}
-				</Text>
+			<View style={styles.searchRow}>
+				<View style={styles.searchField}>
+					<SearchField
+						accessibilityLabel="Search catalog items"
+						onChangeText={setSearch}
+						placeholder="Search catalog"
+						value={search}
+					/>
+				</View>
+				<Pressable
+					accessibilityLabel={
+						promotion?.isActive
+							? `Catalog settings. ${promotion.name} promotion active.`
+							: "Catalog settings"
+					}
+					accessibilityRole="button"
+					onPress={() => router.push("/catalog/discounts")}
+					style={({ pressed }) => [
+						styles.settingsIconButton,
+						pressed && styles.pressed,
+					]}
+				>
+					<NativeIcon color={colors.teal} name="settings" size={22} />
+					{promotion?.isActive ? <View style={styles.promotionIndicator} /> : null}
+				</Pressable>
 			</View>
-			<SearchField
-				accessibilityLabel="Search catalog items"
-				onChangeText={setSearch}
-				placeholder="Search catalog"
-				value={search}
-			/>
 			{error ? (
 				<MessageCard title="Catalog" message={error} tone="error" />
 			) : null}
@@ -213,8 +201,7 @@ export default function CatalogScreen() {
 						);
 						const isDiscounted = current !== original;
 						return (
-							<View style={styles.productCard}>
-								<Pressable
+							<Pressable
 									accessibilityLabel={`View ${item.name} catalog details, ${current}${isDiscounted ? ", discounted" : ""}${item.options.length ? `, options: ${item.options.map((option) => option.name).join(", ")}` : ""}`}
 									accessibilityRole="button"
 									onPress={() =>
@@ -224,7 +211,7 @@ export default function CatalogScreen() {
 										})
 									}
 									style={({ pressed }) => [
-										styles.productDetails,
+										styles.productCard,
 										pressed && styles.pressed,
 									]}
 								>
@@ -272,42 +259,6 @@ export default function CatalogScreen() {
 									</View>
 									<Text style={styles.chevron}>›</Text>
 								</Pressable>
-								<View style={styles.eventToggle}>
-									<Text style={styles.eventToggleLabel}>{eventName}</Text>
-									<Pressable
-										accessibilityLabel={`${item.websiteEventKeys.includes(activeEvent) ? "Remove" : "Include"} ${item.name} ${item.websiteEventKeys.includes(activeEvent) ? "from" : "in"} the ${eventName} website event`}
-										accessibilityRole="switch"
-										accessibilityState={{
-											checked: item.websiteEventKeys.includes(activeEvent),
-											disabled: savingProductId !== null,
-										}}
-										disabled={savingProductId !== null}
-										onPress={() => void toggleWebsiteEvent(item)}
-										style={styles.switchButton}
-									>
-										<View
-											style={[
-												styles.switchTrack,
-												item.websiteEventKeys.includes(activeEvent) &&
-													styles.switchTrackOn,
-											]}
-										>
-											<View
-												style={[
-													styles.switchThumb,
-													item.websiteEventKeys.includes(activeEvent) &&
-														styles.switchThumbOn,
-												]}
-											/>
-										</View>
-									</Pressable>
-									<Text style={styles.eventToggleState}>
-										{item.websiteEventKeys.includes(activeEvent)
-											? "Included"
-											: "Off"}
-									</Text>
-								</View>
-							</View>
 						);
 					}}
 					showsVerticalScrollIndicator={false}
@@ -338,21 +289,17 @@ const styles = StyleSheet.create({
 		backgroundColor: colors.card,
 		padding: spacing.md,
 	},
-	productDetails: {
-		flex: 1,
-		minWidth: 0,
-		flexDirection: "row",
-		alignItems: "center",
-		gap: spacing.md,
-	},
 	pressed: { opacity: 0.76 },
-	productCopy: { flex: 1, minWidth: 0, gap: 3 },
+	productCopy: { flex: 1, minWidth: 0, gap: 3},
 	nameRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
 	productName: {
 		flexShrink: 1,
 		color: colors.espresso,
 		fontSize: 14,
 		fontWeight: "700",
+	},
+	customEvent:{
+		backgroundColor: "green",
 	},
 	discountDot: {
 		width: 8,
@@ -374,64 +321,37 @@ const styles = StyleSheet.create({
 	},
 	salePrice: { color: colors.sale, fontWeight: "700" },
 	productMeta: { color: colors.teal, fontSize: 11, fontWeight: "600" },
-	promotionButton: {
+	optionSummary: { color: colors.mutedText, fontSize: 12, lineHeight: 16 },
+	chevron: { color: "white", fontSize: 25, lineHeight: 26 },
+	eventBanner: {
 		flexDirection: "row",
 		alignItems: "center",
-		gap: spacing.md,
-		borderRadius: 16,
-		borderWidth: 1,
-		borderColor: colors.teal,
-		backgroundColor: colors.card,
-		padding: spacing.md,
-	},
-	promotionTitle: { color: colors.espresso, fontSize: 14, fontWeight: "700" },
-	promotionCopy: { color: colors.mutedText, fontSize: 12, lineHeight: 17 },
-	optionSummary: { color: colors.mutedText, fontSize: 12, lineHeight: 16 },
-	chevron: { color: colors.teal, fontSize: 25, lineHeight: 26 },
-	eventBanner: {
 		gap: spacing.xs,
 		borderRadius: 14,
-		backgroundColor: colors.card,
-		padding: spacing.md,
+		backgroundColor: colors.teal,
+		padding: spacing.lg,
 	},
-	eventTitle: { color: colors.espresso, fontSize: 14, fontWeight: "700" },
-	eventMessage: { color: colors.mutedText, fontSize: 12, lineHeight: 17 },
-	eventToggle: {
-		alignItems: "center",
-		gap: 5,
-	},
-	eventToggleLabel: {
-		maxWidth: 76,
-		color: colors.mutedText,
-		fontSize: 10,
-		fontWeight: "600",
-		textAlign: "center",
-	},
-	switchButton: {
-		minWidth: 48,
-		minHeight: 44,
+	searchRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },
+	searchField: { flex: 1 },
+	settingsIconButton: {
+		width: 48,
+		height: 48,
 		alignItems: "center",
 		justifyContent: "center",
-	},
-	switchTrack: {
-		width: 42,
-		height: 24,
-		justifyContent: "center",
-		borderRadius: 12,
-		backgroundColor: colors.border,
-		padding: 3,
-	},
-	switchTrackOn: { backgroundColor: colors.teal },
-	switchThumb: {
-		width: 18,
-		height: 18,
-		borderRadius: 9,
+		borderWidth: 1,
+		borderColor: colors.border,
+		borderRadius: 16,
 		backgroundColor: colors.card,
 	},
-	switchThumbOn: { alignSelf: "flex-end" },
-	eventToggleState: {
-		color: colors.mutedText,
-		fontSize: 10,
-		fontWeight: "600",
+	promotionIndicator: {
+		position: "absolute",
+		top: 9,
+		right: 9,
+		width: 7,
+		height: 7,
+		borderRadius: 4,
+		backgroundColor: colors.sale,
 	},
+	eventTitle: { color: "white", opacity: 0.87, fontSize: 14, fontWeight: "700" },
+	eventMessage: { color: colors.paper, fontSize: 12, lineHeight: 17 },
 });

@@ -10,6 +10,7 @@ const symbols: Record<NativeIconName, string> = {
   back: "chevron.left",
   forward: "chevron.right",
   more: "ellipsis",
+  settings: "gearshape",
 };
 
 /** SF Symbol rendered through Expo UI. Touches pass through to the parent button. */

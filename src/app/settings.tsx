@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { useFocusEffect } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 
 import { useAuth } from "@/auth/auth-context";
 import { NativeButton } from "@/components/ui/native-button";
@@ -126,7 +126,7 @@ export default function SettingsScreen() {
       <ContentCard style={styles.eventCard}>
         <Text style={styles.sectionTitle}>Website event</Text>
         <Text style={styles.eventDescription}>
-          Choose which holiday the catalog toggles apply to. Each event keeps its own item selections and dates.
+          Choose which holiday menu to finalize. Each event keeps its own item selections and dates.
         </Text>
         <Pressable
           accessibilityLabel={`Active website event: ${websiteEventLabel(activeEvent)}`}
@@ -176,6 +176,12 @@ export default function SettingsScreen() {
           label="Available through"
           onChange={(endDate) => setEventWindow((current) => ({ ...current, endDate }))}
           value={eventWindow.endDate}
+        />
+        <NativeButton
+          disabled={loadingEvent || savingEvent || savingWindow}
+          label={`Choose ${websiteEventLabel(activeEvent)} menu items`}
+          onPress={() => router.push("/catalog/event-menu")}
+          variant="outlined"
         />
         <NativeButton
           disabled={loadingEvent || savingEvent || savingWindow}

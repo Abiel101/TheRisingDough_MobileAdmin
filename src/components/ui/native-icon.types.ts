@@ -1,4 +1,10 @@
-export type NativeIconName = "close" | "search" | "back" | "forward" | "more";
+export type NativeIconName =
+  | "close"
+  | "search"
+  | "back"
+  | "forward"
+  | "more"
+  | "settings";
 
 export type NativeIconProps = {
   name: NativeIconName;
@@ -12,4 +18,5 @@ export const fallbackGlyphs: Record<NativeIconName, string> = {
   back: "‹",
   forward: "›",
   more: "•••",
+  settings: "⚙",
 };

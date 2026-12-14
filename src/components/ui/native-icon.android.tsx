@@ -10,6 +10,7 @@ const symbols: Record<NativeIconName, number> = {
   back: require("@expo/material-symbols/chevron_left.xml"),
   forward: require("@expo/material-symbols/chevron_right.xml"),
   more: require("@expo/material-symbols/more_horiz.xml"),
+  settings: require("@expo/material-symbols/settings.xml"),
 };
 
 /** Material Symbol rendered through Expo UI. Touches pass through to the parent button. */

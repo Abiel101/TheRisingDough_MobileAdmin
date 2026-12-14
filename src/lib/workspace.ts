@@ -430,18 +430,54 @@ export async function saveWebsiteEventWindow(
 	throwIfError(error);
 }
 
-export async function updateProductWebsiteEvents(
-	id: string,
-	eventKeys: WebsiteEvent[],
-): Promise<void> {
+export async function getWebsiteEventPublished(
+	ownerId: string,
+	event: WebsiteEvent,
+): Promise<boolean> {
 	const { data, error } = await supabase
-		.from("admin_products")
-		.update({ website_event_keys: [...new Set(eventKeys)] })
-		.eq("id", id)
-		.select("id")
+		.from("admin_website_event_publications")
+		.select("published_at")
+		.eq("owner_id", ownerId)
+		.eq("event_key", event)
 		.maybeSingle();
 	throwIfError(error);
-	if (!data) throw new Error("Catalog item was not found for this account.");
+	return Boolean(data?.published_at);
+}
+
+export async function getWebsiteEventOptionIds(
+	ownerId: string,
+	event: WebsiteEvent,
+): Promise<string[]> {
+	const { data, error } = await supabase
+		.from("admin_website_event_options")
+		.select("option_id")
+		.eq("owner_id", ownerId)
+		.eq("event_key", event);
+	throwIfError(error);
+	return (data ?? []).map((row) => row.option_id);
+}
+
+export async function publishWebsiteEventMenu(
+	event: WebsiteEvent,
+	productIds: string[],
+	optionIds: string[],
+): Promise<void> {
+	if (!productIds.length) throw new Error("Select at least one item for this menu.");
+	const { error } = await supabase.rpc("publish_website_event_menu_with_options", {
+		p_event_key: event,
+		p_product_ids: productIds,
+		p_option_ids: optionIds,
+	});
+	throwIfError(error);
+}
+
+export async function unpublishWebsiteEventMenu(
+	event: WebsiteEvent,
+): Promise<void> {
+	const { error } = await supabase.rpc("unpublish_website_event_menu", {
+		p_event_key: event,
+	});
+	throwIfError(error);
 }
 
 export async function updateProductPricing(

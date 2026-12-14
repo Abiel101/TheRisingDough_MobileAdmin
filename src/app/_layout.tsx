@@ -127,6 +127,7 @@ function RootNavigator() {
             <Stack.Screen name="customer/new" options={modalOptions} />
             <Stack.Screen name="catalog/new" options={modalOptions} />
             <Stack.Screen name="catalog/[id]" options={modalOptions} />
+            <Stack.Screen name="catalog/event-menu" options={modalOptions} />
           </Stack.Protected>
           <Stack.Protected guard={!session}>
             <Stack.Screen name="index" />

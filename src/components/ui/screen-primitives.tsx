@@ -32,6 +32,7 @@ export function AppScreen({
         {header ? <View style={styles.fixedHeader}>{header}</View> : null}
         <ScrollView
           contentContainerStyle={styles.scrollContent}
+          style={styles.scrollView}
           {...keyboardScrollProps}
           {...scrollProps}
         >
@@ -243,9 +244,14 @@ export const styles = StyleSheet.create({
     marginRight: spacing.xs,
   },
   fixedHeader: {
+    zIndex: 1,
+    backgroundColor: colors.background,
     paddingHorizontal: spacing.lg,
     paddingTop: spacing.sm,
     paddingBottom: spacing.sm,
+  },
+  scrollView: {
+    flex: 1,
   },
   closeButton: {
     width: 44,

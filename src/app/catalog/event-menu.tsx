@@ -143,8 +143,10 @@ export default function EventMenuScreen() {
 	const [sheetClosing, setSheetClosing] = useState(false);
 	const [backdropOpacity] = useState(() => new Animated.Value(0));
 	const [sheetTranslateY] = useState(() => new Animated.Value(windowHeight));
+	const [toastOpacity] = useState(() => new Animated.Value(0));
 	const [published, setPublished] = useState(false);
 	const [hasDraftChanges, setHasDraftChanges] = useState(false);
+	const [entryToRemove, setEntryToRemove] = useState<MenuEntry | null>(null);
 	const [loading, setLoading] = useState(true);
 	const [publishing, setPublishing] = useState(false);
 	const [removingMenu, setRemovingMenu] = useState(false);
@@ -201,6 +203,7 @@ export default function EventMenuScreen() {
 			setActiveEntry(null);
 			setSheetVisible(false);
 			setSheetClosing(false);
+			setEntryToRemove(null);
 			setPublished(isPublished);
 			setHasDraftChanges(false);
 			setError("");
@@ -242,6 +245,32 @@ export default function EventMenuScreen() {
 		animation.start();
 		return () => animation.stop();
 	}, [sheetVisible, backdropOpacity, sheetTranslateY, windowHeight]);
+
+	useEffect(() => {
+		if (!success || published) {
+			toastOpacity.setValue(0);
+			return;
+		}
+		toastOpacity.setValue(0);
+		Animated.timing(toastOpacity, {
+			toValue: 1,
+			duration: 180,
+			useNativeDriver: true,
+		}).start();
+		const timer = setTimeout(() => {
+			Animated.timing(toastOpacity, {
+				toValue: 0,
+				duration: 180,
+				useNativeDriver: true,
+			}).start(({ finished }) => {
+				if (finished) setSuccess("");
+			});
+		}, 2500);
+		return () => {
+			clearTimeout(timer);
+			toastOpacity.stopAnimation();
+		};
+	}, [success, published, toastOpacity]);
 
 	function openEntrySheet(entry: MenuEntry) {
 		setActiveEntry(entry);
@@ -294,13 +323,17 @@ export default function EventMenuScreen() {
 	);
 	const rows = useMemo<MenuListRow[]>(
 		() => [
-			{
-				key: "selected-heading",
-				kind: "section",
-				title: "Selected for menu",
-				count: selection.productIds.size,
-			},
-			...productRows(selectedEntries, true),
+			...(published
+				? []
+				: [
+						{
+							key: "selected-heading",
+							kind: "section" as const,
+							title: "Selected for menu",
+							count: selection.productIds.size,
+						},
+						...productRows(selectedEntries, true),
+					]),
 			{ key: "menu-divider", kind: "divider" },
 			{
 				key: "available-heading",
@@ -313,7 +346,12 @@ export default function EventMenuScreen() {
 			},
 			...productRows(availableEntries, false),
 		],
-		[selectedEntries, availableEntries, selection.productIds.size],
+		[
+			selectedEntries,
+			availableEntries,
+			selection.productIds.size,
+			published,
+		],
 	);
 
 	function toggleProduct(product: ProductRecord) {
@@ -458,6 +496,25 @@ export default function EventMenuScreen() {
 		}
 	}
 
+	function removeEntryFromMenu() {
+		if (!entryToRemove || !published || publishing || removingMenu || loading) {
+			return;
+		}
+		setSelection((current) => {
+			const productIds = new Set(current.productIds);
+			const optionIds = new Set(current.optionIds);
+			for (const product of entryToRemove.products) {
+				productIds.delete(product.id);
+				product.options.forEach((option) => optionIds.delete(option.id));
+			}
+			return { productIds, optionIds };
+		});
+		setHasDraftChanges(true);
+		setError("");
+		setSuccess("");
+		setEntryToRemove(null);
+	}
+
 	const eventName = websiteEventLabel(activeEvent);
 	const productIndexById = useMemo(
 		() => new Map(products.map((product, index) => [product.id, index])),
@@ -506,21 +563,106 @@ export default function EventMenuScreen() {
 					message="Set this event's availability dates in Settings. The menu will stay hidden from the website until a date range is saved."
 				/>
 			)}
-			{published ? (
-				<Text style={styles.publishedStatus}>
-					{hasDraftChanges
-						? "Your previous menu remains published until these changes are published."
-						: "This event menu is published."}
-				</Text>
-			) : null}
 			{error ? (
 				<MessageCard title="Event menu" message={error} tone="error" />
 			) : null}
-			{success ? (
+			{published ? (
 				<MessageCard
-					title={published ? "Menu published" : "Menu removed"}
-					message={success}
-				/>
+					title="Menu Published"
+					message={
+						hasDraftChanges
+							? "The current website menu stays published as-is until you publish these menu updates."
+							: success || "This event menu is published."
+					}
+				>
+					<View style={styles.publishedMenuContent}>
+						{selectedEntries.length ? (
+							<View style={styles.gridRow}>
+								{selectedEntries.map((entry) => {
+									const product = entry.products[0];
+									const selectedCount = entry.products.filter((item) =>
+										selection.productIds.has(item.id),
+									).length;
+									const allSelected = entry.products.every(
+										(item) =>
+											selection.productIds.has(item.id) &&
+											item.options.every((option) =>
+												selection.optionIds.has(option.id),
+											),
+									);
+									const selectedOptionCount = product.options.filter((option) =>
+										selection.optionIds.has(option.id),
+									).length;
+									return (
+										<View
+											key={entry.key}
+											style={[
+												styles.productTileWrap,
+												styles.publishedProductTileWrap,
+											]}
+										>
+											<View
+												style={[
+													styles.productTile,
+													styles.selectedTile,
+												]}
+											>
+												<View style={styles.productTileMain}>
+													<View style={styles.avatarWrap}>
+														<Avatar
+															index={productIndexById.get(product.id) ?? 0}
+															name={entry.name}
+															size={48}
+														/>
+													</View>
+													<Text numberOfLines={2} style={styles.productName}>
+														{entry.name}
+													</Text>
+													<Text style={styles.productTypeSummary}>
+														{entry.isVariantGroup
+															? allSelected
+																? "All varieties"
+																: `${selectedCount} of ${entry.products.length} varieties`
+															: product.options.length > 1
+																? selectedOptionCount === product.options.length
+																	? "All types"
+																	: `${selectedOptionCount} of ${product.options.length} types`
+																: ""}
+													</Text>
+												</View>
+											</View>
+											<Pressable
+												accessibilityLabel={`Remove ${entry.name} from the ${eventName} menu`}
+												accessibilityRole="button"
+												disabled={publishing || removingMenu || loading}
+												onPress={() => setEntryToRemove(entry)}
+												style={styles.removePublishedItemButton}
+											>
+												<Text style={styles.removePublishedItemText}>−</Text>
+											</Pressable>
+										</View>
+									);
+								})}
+							</View>
+						) : (
+							<Text style={styles.publishedMenuEmpty}>
+								No items are selected for the menu update.
+							</Text>
+						)}
+						{removingMenu ? (
+							<Text style={styles.removeMenuText}>Removing…</Text>
+						) : (
+							<NativeConfirmButton
+								confirmLabel="Remove published menu"
+								label="Remove published"
+								message={`This immediately unpublishes the ${eventName} menu and clears all its published items, types, and current draft selections. You can build and publish it again later.`}
+								onConfirm={removePublishedMenu}
+								title={`Remove the published ${eventName} menu?`}
+								tone="delete"
+							/>
+						)}
+					</View>
+				</MessageCard>
 			) : null}
 			{loading ? (
 				<ActivityIndicator color={colors.teal} style={styles.loading} />
@@ -553,30 +695,15 @@ export default function EventMenuScreen() {
 									<Text style={styles.sectionCount}>{row.count}</Text>
 								</View>
 								{row.key === "selected-heading" && row.count > 0 ? (
-									published ? (
-										removingMenu ? (
-											<Text style={styles.removeMenuText}>Removing…</Text>
-										) : (
-											<NativeConfirmButton
-												confirmLabel="Remove published menu"
-												label="Remove published"
-												message={`This immediately unpublishes the ${eventName} menu and clears all its published items, types, and current draft selections. You can build and publish it again later.`}
-												onConfirm={removePublishedMenu}
-												title={`Remove the published ${eventName} menu?`}
-												tone="delete"
-											/>
-										)
-									) : (
-										<Pressable
-											accessibilityLabel="Clear all selected menu items"
-											accessibilityRole="button"
-											disabled={loading || publishing || removingMenu}
-											onPress={clearDraftItems}
-											style={styles.clearItemsButton}
-										>
-											<Text style={styles.clearItemsText}>Clear items</Text>
-										</Pressable>
-									)
+									<Pressable
+										accessibilityLabel="Clear all selected menu items"
+										accessibilityRole="button"
+										disabled={loading || publishing || removingMenu}
+										onPress={clearDraftItems}
+										style={styles.clearItemsButton}
+									>
+										<Text style={styles.clearItemsText}>Clear items</Text>
+									</Pressable>
 								) : null}
 							</View>
 						);
@@ -610,65 +737,71 @@ export default function EventMenuScreen() {
 								return (
 									<View
 										key={entry.key}
-										style={[
-											styles.productTile,
-											isSelected && styles.selectedTile,
-										]}
+										style={styles.productTileWrap}
 									>
-										<Pressable
-											accessibilityLabel={
-												entry.isVariantGroup || hasSelectableOptions(product)
-													? `Choose varieties and types for ${entry.name}`
-													: `${allSelected ? "Remove" : "Add"} ${selectionTarget} ${entry.name} ${allSelected ? "from" : "to"} the ${eventName} menu`
-											}
-											accessibilityRole="button"
-											accessibilityState={{ selected: isSelected }}
-											onPress={() => {
-												if (
-													entry.isVariantGroup ||
-													hasSelectableOptions(product)
-												) {
-													openEntrySheet(entry);
-												} else {
-													toggleEntry(entry);
-												}
-											}}
-											style={({ pressed }) => [
-												styles.productTileMain,
-												pressed && styles.pressed,
+										<View
+											style={[
+												styles.productTile,
+												isSelected && styles.selectedTile,
 											]}
 										>
-											<View style={styles.avatarWrap}>
-												<Avatar
-													index={productIndexById.get(product.id) ?? 0}
-													name={entry.name}
-													size={48}
-												/>
-												{isSelected ? (
-													<View style={styles.selectedCheck}>
-														<Text style={styles.selectedCheckText}>✓</Text>
-													</View>
-												) : null}
-											</View>
-											<Text numberOfLines={2} style={styles.productName}>
-												{entry.name}
-											</Text>
-											<Text style={styles.productTypeSummary}>
-												{entry.isVariantGroup
-													? allSelected
-														? "All varieties"
-														: `${selectedCount} of ${entry.products.length} varieties`
-													: product.options.length
-														? selectedOptionCount === product.options.length
-															? "All types"
-															: selectedOptionCount
-																? `${selectedOptionCount} of ${product.options.length} types`
-																: ""
-														: isSelected
-															? "Included"
-															: "Not selected"}
-											</Text>
-										</Pressable>
+											<Pressable
+												accessibilityLabel={
+													entry.isVariantGroup || hasSelectableOptions(product)
+														? `Choose varieties and types for ${entry.name}`
+														: `${allSelected ? "Remove" : "Add"} ${selectionTarget} ${entry.name} ${allSelected ? "from" : "to"} the ${eventName} menu`
+												}
+												accessibilityRole="button"
+												accessibilityState={{ selected: isSelected }}
+												onPress={() => {
+													if (
+														entry.isVariantGroup ||
+														hasSelectableOptions(product)
+													) {
+														openEntrySheet(entry);
+													} else {
+														toggleEntry(entry);
+													}
+												}}
+												style={({ pressed }) => [
+													styles.productTileMain,
+													pressed && styles.pressed,
+												]}
+											>
+												<View style={styles.avatarWrap}>
+													<Avatar
+														index={productIndexById.get(product.id) ?? 0}
+														name={entry.name}
+														size={48}
+													/>
+													{isSelected ? (
+														<View style={styles.selectedCheck}>
+															<Text style={styles.selectedCheckText}>✓</Text>
+														</View>
+													) : null}
+												</View>
+												<Text numberOfLines={2} style={styles.productName}>
+													{entry.name}
+												</Text>
+												<Text style={styles.productTypeSummary}>
+													{entry.isVariantGroup
+														? allSelected
+															? "All varieties"
+															: `${selectedCount} of ${entry.products.length} varieties`
+														: product.options.length > 1
+															? selectedOptionCount === product.options.length
+																? "All types"
+																: selectedOptionCount
+																	? `${selectedOptionCount} of ${product.options.length} types`
+																	: ""
+															: product.options.length === 1
+																? ""
+																: isSelected
+																	? "Included"
+																	: "Not selected"}
+												</Text>
+											</Pressable>
+										</View>
 									</View>
 								);
 							})}
@@ -678,6 +811,62 @@ export default function EventMenuScreen() {
 				showsVerticalScrollIndicator={false}
 				style={styles.list}
 			/>
+			{success && !published ? (
+				<Animated.View
+					pointerEvents="none"
+					style={[
+						styles.toastPosition,
+						{
+							opacity: toastOpacity,
+							transform: [
+								{
+									translateY: toastOpacity.interpolate({
+										inputRange: [0, 1],
+										outputRange: [8, 0],
+									}),
+								},
+							],
+						},
+					]}
+				>
+					<Text accessibilityRole="alert" style={styles.toastText}>
+						{success}
+					</Text>
+				</Animated.View>
+			) : null}
+			<Modal
+				animationType="fade"
+				onRequestClose={() => setEntryToRemove(null)}
+				transparent
+				visible={entryToRemove !== null}
+			>
+				<View style={styles.removeDialogBackdrop}>
+					<View style={styles.removeDialog}>
+						<Text style={styles.removeDialogTitle}>Remove item from menu?</Text>
+						<Text style={styles.removeDialogMessage}>
+							Remove {entryToRemove?.name ?? "this item"} from the {eventName} menu?
+							The current website menu will stay published as-is until you publish
+							the updated menu.
+						</Text>
+						<View style={styles.removeDialogActions}>
+							<Pressable
+								accessibilityRole="button"
+								onPress={() => setEntryToRemove(null)}
+								style={styles.removeDialogCancel}
+							>
+								<Text style={styles.removeDialogCancelText}>Cancel</Text>
+							</Pressable>
+							<Pressable
+								accessibilityRole="button"
+								onPress={removeEntryFromMenu}
+								style={styles.removeDialogConfirm}
+							>
+								<Text style={styles.removeDialogConfirmText}>Remove from menu</Text>
+							</Pressable>
+						</View>
+					</View>
+				</View>
+			</Modal>
 			<Modal
 				animationType="none"
 				onRequestClose={closeEntrySheet}
@@ -891,7 +1080,32 @@ const styles = StyleSheet.create({
 	listHeader: { gap: spacing.md, marginBottom: spacing.md },
 	instructions: { color: colors.mutedText, fontSize: 14, lineHeight: 20 },
 	schedule: { color: colors.teal, fontSize: 12, fontWeight: "600" },
-	publishedStatus: { color: colors.teal, fontSize: 12, fontWeight: "600" },
+	publishedMenuContent: { gap: spacing.sm },
+	publishedMenuEmpty: {
+		color: colors.mutedText,
+		fontSize: 13,
+		lineHeight: 19,
+	},
+	toastPosition: {
+		position: "absolute",
+		left: spacing.lg,
+		right: spacing.lg,
+		bottom: 112,
+		zIndex: 5,
+		alignItems: "center",
+	},
+	toastText: {
+		overflow: "hidden",
+		borderRadius: 14,
+		backgroundColor: colors.espresso,
+		color: colors.card,
+		fontSize: 13,
+		fontWeight: "600",
+		lineHeight: 19,
+		paddingHorizontal: spacing.md,
+		paddingVertical: spacing.sm,
+		textAlign: "center",
+	},
 	loading: { paddingVertical: spacing.md },
 	sectionHeading: {
 		flexDirection: "row",
@@ -931,7 +1145,7 @@ const styles = StyleSheet.create({
 		marginBottom: spacing.sm,
 	},
 	productTile: {
-		width: "31%",
+		width: "100%",
 		minHeight: 132,
 		alignItems: "center",
 		justifyContent: "center",
@@ -941,6 +1155,8 @@ const styles = StyleSheet.create({
 		backgroundColor: colors.card,
 		padding: spacing.xs,
 	},
+	productTileWrap: { width: "31%", position: "relative" },
+	publishedProductTileWrap: { zIndex: 1 },
 	selectedTile: {
 		borderColor: colors.teal,
 		backgroundColor: colors.cream,
@@ -965,6 +1181,65 @@ const styles = StyleSheet.create({
 		backgroundColor: colors.teal,
 	},
 	selectedCheckText: { color: colors.card, fontSize: 12, fontWeight: "800" },
+	removePublishedItemButton: {
+		position: "absolute",
+		top: -8,
+		right: -8,
+		zIndex: 2,
+		width: 28,
+		height: 28,
+		alignItems: "center",
+		justifyContent: "center",
+		borderWidth: 1,
+		borderColor: colors.card,
+		borderRadius: 14,
+		backgroundColor: colors.brick,
+	},
+	removePublishedItemText: {
+		color: colors.card,
+		fontSize: 22,
+		fontWeight: "700",
+		lineHeight: 24,
+	},
+	removeDialogBackdrop: {
+		flex: 1,
+		justifyContent: "center",
+		padding: spacing.xl,
+		backgroundColor: "rgba(34, 24, 18, 0.48)",
+	},
+	removeDialog: {
+		gap: spacing.md,
+		borderRadius: 18,
+		backgroundColor: colors.card,
+		padding: spacing.lg,
+	},
+	removeDialogTitle: {
+		color: colors.espresso,
+		fontSize: 18,
+		fontWeight: "700",
+	},
+	removeDialogMessage: {
+		color: colors.mutedText,
+		fontSize: 14,
+		lineHeight: 21,
+	},
+	removeDialogActions: {
+		flexDirection: "row",
+		justifyContent: "flex-end",
+		alignItems: "center",
+		gap: spacing.lg,
+		marginTop: spacing.xs,
+	},
+	removeDialogCancel: { minHeight: 44, justifyContent: "center" },
+	removeDialogCancelText: { color: colors.teal, fontSize: 14, fontWeight: "600" },
+	removeDialogConfirm: {
+		minHeight: 44,
+		justifyContent: "center",
+		borderRadius: 12,
+		backgroundColor: colors.brick,
+		paddingHorizontal: spacing.md,
+	},
+	removeDialogConfirmText: { color: colors.card, fontSize: 13, fontWeight: "700" },
 	productName: {
 		color: colors.espresso,
 		fontSize: 12,

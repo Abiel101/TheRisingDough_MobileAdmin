@@ -159,10 +159,12 @@ export function MessageCard({
   title,
   message,
   tone = "default",
+  children,
 }: {
   title: string;
   message: string;
   tone?: "default" | "error";
+  children?: ReactNode;
 }) {
   return (
     <ContentCard style={tone === "error" ? styles.errorCard : undefined}>
@@ -170,6 +172,7 @@ export function MessageCard({
         {title}
       </NativeText>
       <NativeText textStyle={styles.cardBody}>{message}</NativeText>
+      {children}
     </ContentCard>
   );
 }
